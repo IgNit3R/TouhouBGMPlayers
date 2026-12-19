@@ -60,8 +60,71 @@ public sealed class TfContainerSet : IDisposable
                 // TFPK（.pak）用 fileslist.txt（全路径行集，v0 th135 亦可作目录名反查）
                 bool isCga = pk.Any(p => Path.GetExtension(p).Equals(".cga", StringComparison.OrdinalIgnoreCase)
                                       || Path.GetExtension(p).Equals(".cgb", StringComparison.OrdinalIgnoreCase));
-                _sources.Add(new TfpkContainer(pk, LoadFileList(dir, isCga)));
+                _sources.Add(new TfpkContainer(OpenIndexed(game.Id, dir, pk, isCga)));
             }
+        }
+    }
+
+    // 每作只保留当前版本，Lazy 合并同时到达的请求。解析期间不占全局锁。
+    private sealed record CachedIndex(string Stamp, Lazy<pakReader.ArchiveIndex> Index);
+    private static readonly Dictionary<string, CachedIndex> Indexes = new();
+
+    public static void ClearIndexes()
+    {
+        lock (Indexes) Indexes.Clear();
+    }
+
+    private static string GetStamp(string dir, IReadOnlyList<string> paths)
+    {
+        var stamp = new StringBuilder();
+        void AppendFile(string path)
+        {
+            var file = new FileInfo(path);
+            stamp.Append(file.FullName).Append('|').Append(file.Exists ? file.Length : -1)
+                 .Append('|').Append(file.LastWriteTimeUtc.Ticks).AppendLine();
+        }
+        foreach (var path in paths) AppendFile(path);
+        foreach (var root in new[] { dir, AppContext.BaseDirectory })
+        {
+            AppendFile(Path.Combine(root, "fileslist.txt"));
+            AppendFile(Path.Combine(root, "fileslist.js"));
+        }
+        return stamp.ToString();
+    }
+
+    private static pakReader OpenIndexed(string id, string dir, IReadOnlyList<string> paths, bool isCga)
+    {
+        string stamp = GetStamp(dir, paths);
+        CachedIndex cached;
+        lock (Indexes)
+        {
+            if (!Indexes.TryGetValue(id, out cached!) || cached.Stamp != stamp)
+            {
+                cached = new CachedIndex(stamp, new Lazy<pakReader.ArchiveIndex>(() =>
+                {
+                    using var reader = pakReader.Open(paths, LoadFileList(dir, isCga));
+                    return reader.Snapshot();
+                }));
+                Indexes[id] = cached;
+            }
+        }
+
+        pakReader? result = null;
+        try
+        {
+            result = cached.Index.Value.OpenReader();
+            // 取得独立句柄后再检查，避免在建表和重新打开之间换包。
+            if (GetStamp(dir, paths) != stamp)
+                throw new IOException("游戏文件在加载期间发生变化，请重新播放。");
+            return result;
+        }
+        catch
+        {
+            result?.Dispose();
+            lock (Indexes)
+                if (Indexes.TryGetValue(id, out var current) && ReferenceEquals(current, cached))
+                    Indexes.Remove(id);
+            throw;
         }
     }
 
@@ -267,12 +330,9 @@ public sealed class TfContainerSet : IDisposable
     {
         private readonly pakReader _reader;
 
-        public TfpkContainer(IReadOnlyList<string> paths, IEnumerable<string>? fileList)
-        {
-            _reader = pakReader.Open(paths, fileList);
-        }
+        public TfpkContainer(pakReader reader) => _reader = reader;
 
-        public IEnumerable<string> EntryNames => _reader.Entries.Select(e => e.Name);
+        public IEnumerable<string> EntryNames => _reader.EntryNames;
 
         public bool TryGetEntry(string name, out byte[] data) => _reader.TryGetEntry(name, out data);
 

@@ -14,7 +14,7 @@ namespace ThbgmPlayer.Audio;
 /// 四种解码源构造时就把整轨解进内存，所以"扫一遍"只是把已解好的数据顺序读一次，很快。
 /// ⚠️ **不要动 <c>PreloadCache</c>**：那是预读缓存，`TryTake` 会把源取走、破坏"切曲零等待"。
 ///
-/// ⚠️ 已知代价：切曲后再扫描，等于整轨又被解码一次（CPU 翻倍，好在都在后台线程）。
+/// OGG / Opus 播放时可传入独立游标，共享已经解码的 PCM。
 /// </summary>
 public static class TrackScanner
 {
@@ -119,13 +119,16 @@ public static class TrackScanner
     /// </summary>
     public static Task<WaveformPeaks?> ScanAsync(GameDef game, TrackDef track, bool useAlt,
                                                  CancellationToken ct = default,
-                                                 IProgress<double>? progress = null) =>
+                                                 IProgress<double>? progress = null,
+                                                 SharedPcmSource? reader = null) =>
         Task.Run(() =>
         {
-            ct.ThrowIfCancellationRequested();
-
+            // 即使排队期间已取消，也必须运行到释放读取器。
+            using var ownedReader = reader;
             try
             {
+                ct.ThrowIfCancellationRequested();
+                if (ownedReader is not null) return Scan(ownedReader, ct, progress);
                 var td = Pick(track, useAlt);
                 using var source = AudioSourceFactory.Create(game, td);
                 return Scan(source, ct, progress);
@@ -139,5 +142,5 @@ public static class TrackScanner
                 // 没配路径 / 容器不支持（TFWA）等等 —— 静默，面板显示"无波形"即可，别弹窗
                 return null;
             }
-        }, ct);
+        });
 }

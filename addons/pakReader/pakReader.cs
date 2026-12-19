@@ -100,9 +100,48 @@ public sealed class pakReader : IDisposable
 
     private readonly List<Stream> _streams = new();
     private readonly List<int> _kind = new();          // 0 = TFPK v0, 1 = TFPK v1, 2 = cga/cgb
-    private readonly List<Dictionary<string, Loc>> _byName = new();  // normalized per archive
     // norm name -> (archive index, loc, display name, size); insertion ordered
-    private readonly Dictionary<string, (int Arch, Loc Loc, string Name, long Size)> _merged = new();
+    private readonly Dictionary<string, (int Arch, Loc Loc, string Name, long Size)> _merged;
+    private pakReader(Dictionary<string, (int Arch, Loc Loc, string Name, long Size)> merged)
+        => _merged = merged;
+
+    public pakReader() : this(new()) { }
+
+    // A snapshot has no streams or playback position. Only publish it after all
+    // archives have been merged. Each subsequent reader owns its file handles.
+    public sealed class ArchiveIndex
+    {
+        private readonly List<int> _kinds;
+        private readonly Dictionary<string, (int Arch, Loc Loc, string Name, long Size)> _entries;
+        private readonly string[] _paths;
+
+        internal ArchiveIndex(pakReader reader)
+        {
+            _kinds = reader._kind;
+            _entries = reader._merged;
+            _paths = reader._streams.Cast<FileStream>().Select(s => s.Name).ToArray();
+        }
+
+        public pakReader OpenReader()
+        {
+            var reader = new pakReader(_entries);
+            try
+            {
+                reader._kind.AddRange(_kinds);
+                foreach (var path in _paths)
+                    reader._streams.Add(File.OpenRead(path));
+                return reader;
+            }
+            catch
+            {
+                reader.Dispose();
+                throw;
+            }
+        }
+    }
+
+    public ArchiveIndex Snapshot() => new(this);
+    public IEnumerable<string> EntryNames => _merged.Keys;
     private List<TfpkEntryInfo>? _entriesView;
 
     private static readonly Encoding Cp932 = InitCp932();
@@ -135,9 +174,10 @@ public sealed class pakReader : IDisposable
                 reader._streams.Add(stream);
                 var (kindIndex, map) = ParseArchive(stream, fileNameList);
                 reader._kind.Add(kindIndex);
-                reader._byName.Add(map);
+                int archive = reader._streams.Count - 1;
+                foreach (var (name, loc) in map)
+                    reader._merged[name] = (archive, loc, name, loc.Size);
             }
-            reader.BuildMerged();
             return reader;
         }
         catch
@@ -194,15 +234,6 @@ public sealed class pakReader : IDisposable
     }
 
     // ------------------------------------------------------------------ merge / read
-
-    private void BuildMerged()
-    {
-        for (int a = 0; a < _byName.Count; a++)
-        {
-            foreach (var (norm, loc) in _byName[a])
-                _merged[norm] = (a, loc, norm, loc.Size);
-        }
-    }
 
     private List<TfpkEntryInfo> BuildEntriesView()
     {

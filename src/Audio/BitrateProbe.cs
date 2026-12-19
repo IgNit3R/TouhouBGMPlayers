@@ -15,8 +15,7 @@ namespace ThbgmPlayer.Audio;
 /// </list>
 ///
 /// ⚠️ **必须独立开容器**：播放链上的 <c>TfContainerSet</c> 由工厂持有且随源释放，
-/// 这里自己开一套（只读、不解码）。已知代价：<c>TfContainerSet</c> 无缓存，
-/// 每次探针都重建目录表 —— 但页遍历只有几毫秒级，结果由 <c>UI/TrackInfoCache</c> 兜住，
+/// 探针共用只读包目录，独立打开文件流。结果由 <c>UI/TrackInfoCache</c> 缓存，
 /// 同一曲不会反复探。**绝不碰 <see cref="PreloadCache"/>**：预读源是给切曲零等待用的。
 /// </summary>
 public static class BitrateProbe

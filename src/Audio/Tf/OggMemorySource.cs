@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO;
 using NAudio.Wave;
 using NVorbis;
@@ -86,103 +87,73 @@ internal static class TfMemory
 /// 采样率 / 声道数以解码出的实际值为准（tf 全部 44100 / 2ch，按实际值处理不做假设）。
 /// 循环点来自内嵌索引的秒值，换算规则见 <see cref="TfMemory.CalcIntroTotal"/>。
 /// </summary>
-public sealed class OggMemorySource : IAudioSource
+public sealed class OggMemorySource : SharedPcmSource
 {
-    private byte[] _data = Array.Empty<byte>();
-    private long _position;
-
     /// <param name="oggBytes">完整的 OGG 流字节（容器解出的原始内容）。</param>
     /// <param name="loopStartSec">循环起点秒；null 表示不循环曲。</param>
     /// <param name="loopEndSec">循环终点秒；null 表示循环到曲末。</param>
     public OggMemorySource(byte[] oggBytes, double? loopStartSec, double? loopEndSec)
+        : base(Decode(oggBytes, loopStartSec, loopEndSec)) { }
+
+    private static (WaveFormat, byte[], long, long) Decode(byte[] oggBytes, double? loopStartSec, double? loopEndSec)
     {
         ArgumentNullException.ThrowIfNull(oggBytes);
         if (oggBytes.Length == 0)
             throw new InvalidDataException("OGG 字节为空，无法解码。");
 
-        // 解码产物先落 MemoryStream（容量按 OGG 头里的总采样数预估），再搬进池化缓冲区。
-        // 解码本身没法直接写进最终缓冲：总长只有解完才知道。
-        var pcm = new MemoryStream();
-        int channels;
-        int sampleRate;
+        using var vorbis = new VorbisReader(new MemoryStream(oggBytes), true);
+        vorbis.Initialize();
+        int channels = vorbis.Channels;
+        int sampleRate = vorbis.SampleRate;
+        if (channels <= 0 || sampleRate <= 0)
+            throw new InvalidDataException($"OGG 流头异常：{sampleRate}Hz / {channels}ch。");
 
-        // VorbisPizza 需要显式 Initialize()（NVorbis 旧版是构造时自动初始化）
-        using (var vorbis = new VorbisReader(new MemoryStream(oggBytes), true))
+        var format = new WaveFormat(sampleRate, 16, channels);
+        // 页尾帧数只用于预分配，限制初始容量，循环边界仍按实际输出计算。
+        const int maxEstimate = 64 * 1024 * 1024;
+        int frameBytes = channels * 2;
+        long estimate = Math.Clamp(vorbis.TotalSamples, 0L, maxEstimate / frameBytes);
+        int capacity = (int)estimate * frameBytes;
+        int written = 0;
+        int batch = 8192 * channels;
+        var samples = ArrayPool<float>.Shared.Rent(batch);
+        byte[] data = Array.Empty<byte>();
+        try
         {
-            vorbis.Initialize();
-            channels = vorbis.Channels;
-            sampleRate = vorbis.SampleRate;
-            if (channels <= 0 || sampleRate <= 0)
-                throw new InvalidDataException($"OGG 流头异常：{sampleRate}Hz / {channels}ch。");
-
-            Format = new WaveFormat(sampleRate, 16, channels);
-
-            // 1 秒的 float 缓冲 + 对应的 byte 暂存（全程复用，不进 LOH）
-            var fbuf = new float[sampleRate * channels];
-            var bbuf = new byte[fbuf.Length * 2];
-
-            // ⚠️ 语义差异：VorbisPizza 的 ReadSamples(Span) 返回的是【帧数】，
-            //    不是写入的浮点个数（旧 NVorbis 返回的是浮点个数）。
-            //    按帧数换算成浮点再交给 FloatToPcm16 / 写 PCM，否则会只解出一半。
+            data = TfMemory.Rent(capacity);
             int frames;
-            while ((frames = vorbis.ReadSamples(fbuf.AsSpan())) > 0)
+            while ((frames = vorbis.ReadSamples(samples.AsSpan(0, batch))) > 0)
             {
-                int floats = frames * channels;
-                FloatToPcm16(fbuf, floats, bbuf);
-                pcm.Write(bbuf, 0, floats * 2);
+                int count = frames * channels;
+                if (count > (Array.MaxLength - written) / 2)
+                    throw new InvalidDataException("解码后的 PCM 超出数组容量上限。");
+
+                int needed = written + count * 2;
+                if (needed > data.Length)
+                {
+                    long grown = Math.Max(needed, data.LongLength * 2);
+                    Array.Resize(ref data, (int)Math.Min(Array.MaxLength, grown));
+                }
+                FloatToPcm16(samples, count, data.AsSpan(written));
+                written = needed;
             }
+            var (intro, total) = TfMemory.CalcIntroTotal(
+                written, format.BlockAlign, format.AverageBytesPerSecond, loopStartSec, loopEndSec);
+            return (format, data, intro, total);
         }
-
-        long actualBytes = pcm.Length;
-        if (actualBytes > int.MaxValue)
-            throw new InvalidDataException("解码后的 PCM 超出 2GB 上限。");
-
-        (long intro, long total) = TfMemory.CalcIntroTotal(
-            actualBytes, Format.BlockAlign, Format.AverageBytesPerSecond, loopStartSec, loopEndSec);
-        IntroBytes = intro;
-        TotalBytes = total;
-
-        if (actualBytes > 0)
+        catch
         {
-            _data = TfMemory.Rent((int)actualBytes);
-            Buffer.BlockCopy(pcm.GetBuffer(), 0, _data, 0, (int)actualBytes);
+            TfMemory.Return(data);
+            throw;
         }
-    }
-
-    public WaveFormat Format { get; }
-    public long IntroBytes { get; }
-    public long TotalBytes { get; }
-    public long PositionBytes => _position;
-
-    /// <summary>定位。纯内存操作，自动夹取范围并对齐到帧边界。</summary>
-    public void Seek(long offsetFromTrackStart)
-    {
-        long p = Math.Clamp(offsetFromTrackStart, 0, TotalBytes);
-        int ba = Format.BlockAlign;
-        // 绝不停在半帧上，否则左右声道会错位（同 PcmFileSource）
-        if (ba > 0) p -= p % ba;
-        _position = p;
-    }
-
-    public int Read(byte[] buffer, int offset, int count)
-    {
-        long remain = TotalBytes - _position;
-        if (remain <= 0) return 0;
-
-        int n = (int)Math.Min(count, remain);
-        if (n > 0) Buffer.BlockCopy(_data, (int)_position, buffer, offset, n);
-        _position += n;
-        return n;
-    }
-
-    public void Dispose()
-    {
-        if (_data.Length > 0) TfMemory.Return(_data);
-        _data = Array.Empty<byte>();
+        finally
+        {
+            ArrayPool<float>.Shared.Return(samples);
+        }
     }
 
     /// <summary>float [-1,1] → 16bit LE 交错 PCM，越界值 clamp。</summary>
-    private static void FloatToPcm16(float[] src, int count, byte[] dest)
+    private static void FloatToPcm16(float[] src, int count, Span<byte> dest)
     {
         for (int i = 0; i < count; i++)
         {

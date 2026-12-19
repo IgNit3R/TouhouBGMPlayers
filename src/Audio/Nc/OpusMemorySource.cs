@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO;
+using System.Runtime.InteropServices;
 using Concentus;
 using NAudio.Wave;
 
@@ -26,7 +27,7 @@ namespace ThbgmPlayer.Audio;
 /// （DESIGN_v3.md §1）：切曲时一次性解码完，之后 seek / read 都是纯内存操作。
 /// 循环点是**整数样本**（索引已换算并钳制），按 4 字节/帧直接换算成字节。
 /// </summary>
-public sealed class OpusMemorySource : IAudioSource
+public sealed class OpusMemorySource : SharedPcmSource
 {
     /// <summary>文件头字节数。</summary>
     private const int HeaderSize = 40;
@@ -44,13 +45,13 @@ public sealed class OpusMemorySource : IAudioSource
     private const int SampleRate = 48000;
     private const int Channels = 2;
 
-    private byte[] _data = Array.Empty<byte>();
-    private long _position;
-
     /// <param name="opusBytes">完整的自定义容器字节（读自 data\bgm\th06_NN.opus 或 data\bgm2\...）。</param>
     /// <param name="loopStartSample">循环起点样本（48kHz）；null 表示不循环曲。</param>
     /// <param name="loopEndSample">循环终点样本；null 表示循环到曲末（les == ds 时循环到曲末）。</param>
     public OpusMemorySource(byte[] opusBytes, long? loopStartSample, long? loopEndSample)
+        : base(Decode(opusBytes, loopStartSample, loopEndSample)) { }
+
+    private static (WaveFormat, byte[], long, long) Decode(byte[] opusBytes, long? loopStartSample, long? loopEndSample)
     {
         ArgumentNullException.ThrowIfNull(opusBytes);
         if (opusBytes.Length < HeaderSize)
@@ -65,7 +66,7 @@ public sealed class OpusMemorySource : IAudioSource
         if (recordCount <= 0)
             throw new InvalidDataException("新典 Opus 容器不含任何记录。");
 
-        Format = new WaveFormat(SampleRate, 16, Channels);
+        var format = new WaveFormat(SampleRate, 16, Channels);
 
         // 每包恒为 960 帧，总帧数在解码前即可算出，直接按精确长度租缓冲、原位写 PCM。
         long actualBytes = recordCount * SamplesPerRecord * BytesPerFrame;
@@ -82,7 +83,6 @@ public sealed class OpusMemorySource : IAudioSource
             TfMemory.Return(buf);   // 解码失败不得把半成品留在池里
             throw;
         }
-        _data = buf;
 
         // 循环点：整数样本 × 4 字节/帧。intro 永不越过实际解码长度；loopEnd 缺省=曲末。
         long intro = loopStartSample is long lss
@@ -91,40 +91,7 @@ public sealed class OpusMemorySource : IAudioSource
         long total = loopEndSample is long les
             ? Math.Clamp(les * BytesPerFrame, 0, actualBytes)
             : actualBytes;
-        IntroBytes = intro;
-        TotalBytes = total;
-    }
-
-    public WaveFormat Format { get; }
-    public long IntroBytes { get; }
-    public long TotalBytes { get; }
-    public long PositionBytes => _position;
-
-    /// <summary>定位。纯内存操作，自动夹取范围并对齐到帧边界。</summary>
-    public void Seek(long offsetFromTrackStart)
-    {
-        long p = Math.Clamp(offsetFromTrackStart, 0, TotalBytes);
-        int ba = Format.BlockAlign;
-        // 绝不停在半帧上，否则左右声道会错位（同 PcmFileSource）
-        if (ba > 0) p -= p % ba;
-        _position = p;
-    }
-
-    public int Read(byte[] buffer, int offset, int count)
-    {
-        long remain = TotalBytes - _position;
-        if (remain <= 0) return 0;
-
-        int n = (int)Math.Min(count, remain);
-        if (n > 0) Buffer.BlockCopy(_data, (int)_position, buffer, offset, n);
-        _position += n;
-        return n;
-    }
-
-    public void Dispose()
-    {
-        if (_data.Length > 0) TfMemory.Return(_data);
-        _data = Array.Empty<byte>();
+        return (format, buf, intro, total);
     }
 
     /// <summary>
@@ -138,8 +105,9 @@ public sealed class OpusMemorySource : IAudioSource
         IOpusDecoder decoder = OpusCodecFactory.CreateDecoder(SampleRate, Channels);
         try
         {
-            var packet = new short[SamplesPerRecord * Channels];
-            int write = 0;
+            // Windows x64 / ARM64 均为小端。池化数组可能比实际音轨大，只暴露当前包的范围。
+            var pcm = MemoryMarshal.Cast<byte, short>(dest.AsSpan());
+            const int packetSamples = SamplesPerRecord * Channels;
 
             for (long i = 0; i < recordCount; i++)
             {
@@ -150,19 +118,12 @@ public sealed class OpusMemorySource : IAudioSource
                     throw new InvalidDataException(
                         $"新典 Opus 第 {i} 条记录的包长声明为 {declared}，应为 {PayloadSize}（容器损坏或版本不符）。");
 
+                var packet = pcm.Slice((int)i * packetSamples, packetSamples);
                 int got = decoder.Decode(
                     opusBytes.AsSpan(recOff + PayloadOffset, PayloadSize), packet, SamplesPerRecord, false);
                 if (got != SamplesPerRecord)
                     throw new InvalidDataException(
                         $"新典 Opus 第 {i} 条记录解出 {got} 帧，应为 {SamplesPerRecord}（容器损坏或版本不符）。");
-
-                for (int k = 0; k < got * Channels; k++)
-                {
-                    short v = packet[k];
-                    dest[write] = (byte)v;
-                    dest[write + 1] = (byte)(v >> 8);
-                    write += 2;
-                }
             }
         }
         finally

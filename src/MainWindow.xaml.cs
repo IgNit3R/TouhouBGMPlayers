@@ -667,6 +667,10 @@ public partial class MainWindow : Window
         // 曲目本身是不是一次性（黄昏作 ED / Staff Roll）—— 传状态本身，别传它的否定
         bool isTfOneShot = td.IsTfOneShot;
 
+        _waveCts?.Cancel();
+        _waveCts?.Dispose();
+        _waveCts = null;
+        ++_waveGen;
         var cached = WaveformCache.Get(game, track, useAlt);
         if (cached is not null)
         {
@@ -677,12 +681,10 @@ public partial class MainWindow : Window
         // 换曲时旧波形不能留着（那是上一首的形状，会看错）
         Waveform.SetTrack(null, isTfOneShot);
 
-        _waveCts?.Cancel();
-
         var cts = new CancellationTokenSource();
         _waveCts = cts;
 
-        _ = ScanWaveformAsync(game, track, useAlt, isTfOneShot, cts.Token, ++_waveGen);
+        _ = ScanWaveformAsync(game, track, useAlt, isTfOneShot, cts.Token, _waveGen);
     }
 
     /// <summary>波形播放头是否已挂上帧回调。</summary>
@@ -729,7 +731,16 @@ public partial class MainWindow : Window
     private async Task ScanWaveformAsync(GameDef game, TrackDef track, bool useAlt, bool isTfOneShot,
                                          CancellationToken ct, long gen)
     {
-        var peaks = await TrackScanner.ScanAsync(game, track, useAlt, ct);
+        var reader = _engine?.OpenWaveformReader(new TrackRef(game.Id, track.No));
+        WaveformPeaks? peaks;
+        try
+        {
+            peaks = await TrackScanner.ScanAsync(game, track, useAlt, ct, reader: reader);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return;
+        }
 
         if (peaks is null || gen != _waveGen) return;   // 扫失败 / 被取消 / 已经是上一首了
 
@@ -1759,6 +1770,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void ApplySettingsSideEffects(SettingsWindow dlg)
     {
+        TfContainerSet.ClearIndexes();
         PreloadCache.Clear();   // 路径可能改了，缓存里的音源指向旧文件，必须丢
         WaveformCache.Clear();  // 同理：旧峰值按旧文件扫的，留着会画出一个不该存在的波形
         TrackInfoCache.Clear(); // 同理：旧码率统计按旧文件的容器探的

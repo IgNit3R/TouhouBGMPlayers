@@ -157,6 +157,10 @@ public sealed class PlayerEngine : IDisposable
     /// <summary>是否正在使用灵界版。</summary>
     public bool UsingAlt { get; private set; }
 
+    // 在 UI 线程取得独立读取器，切歌后扫描仍持有自己的 PCM 引用。
+    internal SharedPcmSource? OpenWaveformReader(TrackRef track) =>
+        Current == track && _source is SharedPcmSource pcm ? pcm.CreateReader() : null;
+
     public bool IsPlaying => _out is not null && _out.PlaybackState == PlaybackState.Playing;
 
     /// <summary>有限模式的当前曲目已播完（由外层轮询，用来自动切下一首）。</summary>
