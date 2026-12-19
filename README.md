@@ -34,7 +34,7 @@ Windows 平台的东方 Project BGM 播放器。覆盖 **全部官方作品**（
 
 ## 构建
 
-前置：**[.NET 10 SDK](https://dotnet.microsoft.com/download)**（首次构建需联网还原 NuGet 依赖：NAudio 3、VorbisPizza、Concentus）
+前置：**[.NET 10 SDK](https://dotnet.microsoft.com/download)**（首次构建需联网还原 NuGet 依赖：NAudio 3、VorbisPizza、Concentus、libopus）
 
 ```
 git clone <仓库地址>
@@ -46,6 +46,22 @@ dotnet build -c Release
 Debug 配置把 `-c Release` 去掉即可。
 
 > **构建输入只有 `src/` + `addons/` + `assets/`**。`addons/` 是黄昏作容器解析器（桥接类库，被 csproj 引用）；`assets/icon/bgmplayer.ico` 是程序图标；`assets/cover/embed/*.jpg` 是可视化的封面素材（30 张，长边 512 的 JPEG，约 2.6MB，由 csproj 以通配 `<Resource>` 打进程序集 —— **加图/换图不用改工程文件**）。仓库其余目录与编译无关。
+
+### 新典 Opus 解码实验
+
+在「设置 → 播放参数 → 新典 Opus 解码」选择解码器。应用后从下次加载曲目起生效，已播放的音频不会中断。播放新典或原典时，打开「关于」可查看当前曲目实际使用的解码器和版本。导出 WAV 也使用该设置，两种实现的 PCM 采样值可能略有差异。
+
+- **自动**（默认）在 Windows x64 优先使用随程序分发的 `runtimes\win-x64\native\libopus.dll`。加载或初始化失败时回退到 Concentus。原生 ARM64 进程始终使用 Concentus。
+- **libopus** 仅在 x64 可选，加载失败会报错。补齐 DLL 后请重启播放器。
+- **Concentus** 使用旧版的解码器，可用于对照或复现旧版输出。
+
+在仓库根目录运行以下命令，使用本机游戏数据离线对照两种解码器，无需连接音频设备。
+
+```powershell
+dotnet run -c Release --project tools/OpusCheck -- "D:\Games\th06nc"
+```
+
+工具预热 PCM 缓冲后，交替测量文件读取与整轨解码耗时、当前线程的托管分配量，并比较 PCM、循环点及版本切换。测试不包含预读命中、界面响应和声卡延迟。要检查自动回退，可将工具输出目录复制到临时目录，在副本中去掉 `runtimes`，再运行 `OpusCheck.exe "D:\Games\th06nc" --fallback`。
 
 ### 自检
 

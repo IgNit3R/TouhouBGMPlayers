@@ -68,7 +68,7 @@ public static class AudioSourceFactory
     /// <summary>
     /// 新典（TH06NC）：路径指游戏根目录，音频在 data\bgm（主版 = 新编曲）
     /// 或 data\bgm2（Alt = 原编曲）。索引里的 File 已是相对 data\ 的子路径。
-    /// 整文件读入按自定义容器解码（Concentus），循环点是整数样本，直接透传。
+    /// 整文件读入按自定义容器解码，循环点是整数样本，直接透传。
     /// </summary>
     private static IAudioSource CreateNc(GameDef game, TrackDef track, string dir)
     {
@@ -80,7 +80,8 @@ public static class AudioSourceFactory
             throw new FileNotFoundException($"{game.Code}：找不到 data\\{track.File}", p);
 
         byte[] bytes = File.ReadAllBytes(p);
-        return new OpusMemorySource(bytes, track.LoopStartSample, track.LoopEndSample);
+        return new OpusMemorySource(bytes, track.LoopStartSample, track.LoopEndSample,
+                                    AppSettings.Current.Playback.OpusDecoder);
     }
 
     /// <summary>常规 20 作：路径指到 thbgm.dat 所在的目录。</summary>

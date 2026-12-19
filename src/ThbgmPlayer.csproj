@@ -53,6 +53,17 @@
     <!-- 新典（TH06NC）BGM 解码：纯托管 Opus 实现（BSD-3），不含 Ogg 容器解析，
          正好匹配新典的自定义「40 字节头 + N×488 记录」容器（内为裸 Opus 包）。 -->
     <PackageReference Include="Concentus" Version="2.2.2" />
+    <!-- 只分发实验已覆盖的 x64 动态库，跳过包默认的多平台复制规则。 -->
+    <PackageReference Include="libopus" Version="1.6.1.4" GeneratePathProperty="true"
+                      ExcludeAssets="all" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == '' Or '$(RuntimeIdentifier)' == 'win-x64'">
+    <Content Include="$(Pkglibopus)\shared\win-x64\native\libopus.dll"
+             Link="runtimes\win-x64\native\libopus.dll"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="libopus-NOTICE.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

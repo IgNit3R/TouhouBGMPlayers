@@ -179,6 +179,13 @@ public partial class SettingsWindow : Window
         SeekFadeBox.Text = pb.FadeOnSeekSeconds.ToString("0.###");
         GlobalKeysBox.IsChecked = pb.GlobalMediaKeys;
         LoadDeviceCombo(pb.OutputDeviceId);
+        NativeOpusItem.IsEnabled = NcOpusDecoder.SupportsNative;
+        OpusCombo.SelectedIndex = pb.OpusDecoder switch
+        {
+            OpusDecoderMode.Native when NativeOpusItem.IsEnabled => 1,
+            OpusDecoderMode.Managed => 2,
+            _ => 0,
+        };
     }
 
     /// <summary>
@@ -207,6 +214,8 @@ public partial class SettingsWindow : Window
         var pb = AppSettings.Current.Playback;
 
         var mode = (LoopMode)ModeCombo.SelectedIndex;
+        // 应用时主窗口会清空预读。已在播放的 PCM 不需要重建时间线。
+        pb.OpusDecoder = (OpusDecoderMode)OpusCombo.SelectedIndex;
         int n = ParseInt(LoopCountBox.Text, pb.LoopCount, 0, 999);
         double extra = ParseDouble(ExtraBox.Text, pb.ExtraSeconds, 0, 3600);
         double fade = ParseDouble(FadeBox.Text, pb.FadeSeconds, 0, 60);

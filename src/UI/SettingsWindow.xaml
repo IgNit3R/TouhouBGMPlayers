@@ -119,6 +119,7 @@
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
 
                             <TextBlock Grid.Row="0" Grid.Column="0" Text="循环模式" VerticalAlignment="Center"/>
@@ -160,6 +161,17 @@
                             <ComboBox Grid.Row="5" Grid.Column="1" Grid.ColumnSpan="2" x:Name="DeviceCombo"
                                       Margin="0,10,0,0" Height="26" Width="340" HorizontalAlignment="Left"
                                       VerticalContentAlignment="Center"/>
+
+                            <TextBlock Grid.Row="6" Text="新典 Opus 解码" VerticalAlignment="Center" Margin="0,10,0,0"/>
+                            <ComboBox Grid.Row="6" Grid.Column="1" x:Name="OpusCombo" Height="26"
+                                      Margin="0,10,0,0" VerticalContentAlignment="Center">
+                                <ComboBoxItem Content="自动"/>
+                                <ComboBoxItem Content="libopus" x:Name="NativeOpusItem"/>
+                                <ComboBoxItem Content="Concentus"/>
+                            </ComboBox>
+                            <TextBlock Grid.Row="6" Grid.Column="2" Margin="12,10,0,0" TextWrapping="Wrap"
+                                       VerticalAlignment="Center" Foreground="{StaticResource TextFaint}"
+                                       Text="选「自动」时优先使用 libopus，不可用时改用 Concentus。下次加载曲目时生效。"/>
                         </Grid>
 
                         <CheckBox x:Name="GlobalKeysBox" Margin="0,22,0,0"

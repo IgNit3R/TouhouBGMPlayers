@@ -40,6 +40,16 @@ jobs:
           --self-contained false
           -o ../publish/${{ matrix.rid }}
 
+      - name: Check Opus package
+        shell: pwsh
+        run: |
+          $dir = "./publish/${{ matrix.rid }}"
+          $native = '${{ matrix.rid }}' -eq 'win-x64'
+          if (!(Test-Path "$dir/Concentus.dll")) { throw "Missing Concentus" }
+          foreach ($file in 'runtimes/win-x64/native/libopus.dll', 'libopus-NOTICE.txt') {
+            if ((Test-Path "$dir/$file") -ne $native) { throw "Unexpected package contents for $file" }
+          }
+
       - name: Create ZIP
         shell: pwsh
         run: |

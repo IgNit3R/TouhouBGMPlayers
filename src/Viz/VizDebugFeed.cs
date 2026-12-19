@@ -287,7 +287,7 @@ public sealed class VizDebugFeed : IVizFeed, IDisposable
     /// 新典（TH06NC）的原生 <c>.opus</c>：**自定义容器**（40 字节头 + N×488 字节定长记录，
     /// 每记录 <c>[8:488]</c> 是 480 字节裸 Opus 包，960 帧/包 @48kHz），不是 Ogg。
     ///
-    /// 容器解析 + Concentus 解码引擎里已经有了（<see cref="OpusMemorySource"/>），
+    /// 容器解析 + Opus 解码引擎里已经有了（<see cref="OpusMemorySource"/>），
     /// 这里**刻意不重写**，只做一层「16bit PCM 字节 → float 帧」的形态转换：
     /// 调试源不需要循环，loop 点传 <c>null</c>（= 不循环，IntroBytes=0、TotalBytes=整曲）。
     ///
@@ -304,7 +304,7 @@ public sealed class VizDebugFeed : IVizFeed, IDisposable
         public NcOpusDecoder(string path)
         {
             byte[] raw = File.ReadAllBytes(path);
-            _src = new OpusMemorySource(raw, null, null);
+            _src = new OpusMemorySource(raw, null, null, Core.AppSettings.Current.Playback.OpusDecoder);
 
             if (_src.Format.BitsPerSample != 16)
                 throw new NotSupportedException(

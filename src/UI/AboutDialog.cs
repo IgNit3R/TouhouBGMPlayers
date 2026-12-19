@@ -36,7 +36,7 @@ public static class AboutDialog
     /// </summary>
     private static (int Depth, bool IsLast, string Name, string Version, string License)[] Dependencies()
     {
-        return new (int, bool, string, string, string)[]
+        var dependencies = new List<(int, bool, string, string, string)>
         {
             // 输出链路真正调用的是 WasapiPlayer / WasapiPlayerBuilder，它们在 NAudio.Wasapi 里
             (0, false, "NAudio",        AssemblyVersionOf("NAudio"),        "MIT"),
@@ -47,6 +47,10 @@ public static class AboutDialog
             // 新典 Opus 解码，纯托管
             (0, false, "Concentus",     AssemblyVersionOf("Concentus"),     "BSD-3-Clause"),
         };
+        // 不为了显示版本而加载可选 DLL。
+        if (Audio.NcOpusDecoder.LoadedVersion is { } version)
+            dependencies.Add((0, false, "libopus", version.Replace("libopus ", ""), "BSD-3-Clause"));
+        return dependencies.ToArray();
     }
 
     private static string AssemblyVersionOf(string name)
@@ -260,6 +264,8 @@ public static class AboutDialog
             Foreground = dim,
             Margin = new Thickness(0, 2, 0, 0),
         });
+        if (AppServices.Engine.CurrentOpusDecoder is { } decoder)
+            root.Children.Add(new TextBlock { Text = $"当前曲目解码器 {decoder}", Foreground = em, Margin = new Thickness(0, 2, 0, 0) });
         root.Children.Add(new TextBlock { Text = "依赖", Foreground = dim, Margin = new Thickness(0, 14, 0, 4) });
         root.Children.Add(depBox);
 

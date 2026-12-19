@@ -38,6 +38,7 @@ public sealed class PlayerEngine : IDisposable
 
     private LoopSampleProvider? _loop;
     private IAudioSource? _source;
+    internal string? CurrentOpusDecoder => (_source as OpusMemorySource)?.DecoderName;
     private float _volumeLevel = 1f;
     private System.Threading.Timer? _fadeTimer;
 

@@ -15,9 +15,13 @@ public enum LoopMode
     Shuffle,
 }
 
+/// <summary>新典 Opus 解码。数值写入设置文件，与播放参数页的顺序一致。</summary>
+public enum OpusDecoderMode { Auto = 0, Native = 1, Managed = 2 }
+
 /// <summary>播放参数。普通模式时间线 = intro + N×loop + X + F。</summary>
 public sealed class PlaybackSettings
 {
+    [JsonPropertyName("opusDecoder")] public OpusDecoderMode OpusDecoder { get; set; } = OpusDecoderMode.Auto;
     [JsonPropertyName("loopMode")] public LoopMode LoopMode { get; set; } = LoopMode.Infinite;
     [JsonPropertyName("loopCount")] public int LoopCount { get; set; } = 2;
     [JsonPropertyName("extraSeconds")] public double ExtraSeconds { get; set; } = 0;
