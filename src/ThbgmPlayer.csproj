@@ -43,7 +43,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="NAudio" Version="3.1.0" />
+    <PackageReference Include="NAudio" Version="3.3.0" />
     <!-- OGG 解码。⚠️ 不要换回 NVorbis 0.10.x / 1.0.x：它们解码黄昏作的 OGG 时会丢 1024 样本块
          （页结构很碎：每页 22~29 个包且几乎每页跨页包），造成整轨漂移，循环点随之错位。
          VorbisPizza 是 NVorbis 的现代分支（命名空间仍是 NVorbis），同样纯托管、MIT 许可，
@@ -52,7 +52,7 @@
     <PackageReference Include="VorbisPizza" Version="1.4.2" />
     <!-- 新典（TH06NC）BGM 解码：纯托管 Opus 实现（BSD-3），不含 Ogg 容器解析，
          正好匹配新典的自定义「40 字节头 + N×488 记录」容器（内为裸 Opus 包）。 -->
-    <PackageReference Include="Concentus" Version="2.2.2" />
+    <PackageReference Include="Concentus" Version="2.2.3" />
     <!-- 只分发实验已覆盖的 x64 动态库，跳过包默认的多平台复制规则。 -->
     <PackageReference Include="libopus" Version="1.6.1.4" GeneratePathProperty="true"
                       ExcludeAssets="all" PrivateAssets="all" />
